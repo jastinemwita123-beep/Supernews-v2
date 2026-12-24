@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="sw">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SUPERNEWS! — Tanzania Yetu, Habari Zetu</title>
+  <meta name="description" content="SUPERNEWS! — Habari, maarifa na makala kutoka Tanzania na duniani.">
+  <meta name="robots" content="index,follow">
+  <meta property="og:site_name" content="SUPERNEWS!"><meta property="og:type" content="website">
+  <meta property="og:title" content="SUPERNEWS!"><meta property="og:description" content="Tanzania Yetu, Habari Zetu.">
+  <link rel="stylesheet" href="style.css"><link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#087443">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="./"><span class="flag">🇹🇿</span><span>SUPERNEWS<span class="bang">!</span><small>Tanzania Yetu, Habari Zetu</small></span></a>
+  <div class="mini-actions"><button id="langToggle" class="small-button" type="button">English</button><a class="admin-link" href="admin.html">Msimamizi</a></div>
+</header>
+<nav class="navline" aria-label="Urambazaji"><a href="./">Mwanzo</a><a href="about.html">Kuhusu</a><a href="contact.html">Mawasiliano</a></nav>
+<main class="wrap">
+  <section class="intro"><p class="eyebrow">HABARI • MAARIFA • UCHAMBUZI</p><h1 id="introTitle">Habari na makala zenye maana.</h1><p id="introText">Karibu SUPERNEWS! — Tanzania Yetu, Habari Zetu.</p></section>
+  <section class="toolbar"><label class="sr-only" for="searchBox">Tafuta makala</label><input id="searchBox" type="search" placeholder="Tafuta makala..."><div id="categoryBar" class="categories" aria-label="Vikundi vya makala"></div></section>
+  <section id="articleList" class="article-list" aria-live="polite"><p class="muted">Inapakia makala...</p></section>
+  <div class="load-wrap"><button id="loadMore" class="button secondary" hidden>Onyesha makala zaidi</button></div>
+</main>
+<footer class="footer"><a href="about.html">Kuhusu</a><a href="contact.html">Mawasiliano</a><a href="privacy.html">Sera ya Faragha</a><a href="terms.html">Masharti</a><p>© <span id="year"></span> SUPERNEWS!</p></footer>
+<script src="supabase-config.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="public.js"></script>
+</body></html>
