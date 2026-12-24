@@ -1,39 +1,16 @@
-export async function onRequest({ env }) {
-  const base = "https://supernews-v2.pages.dev";
-  const headers = {
-    "content-type": "application/xml; charset=utf-8",
-    "cache-control": "public, max-age=300"
-  };
+export async function onRequest() {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://supernews-v2.pages.dev/</loc></url>
+  <url><loc>https://supernews-v2.pages.dev/about.html</loc></url>
+  <url><loc>https://supernews-v2.pages.dev/contact.html</loc></url>
+  <url><loc>https://supernews-v2.pages.dev/privacy.html</loc></url>
+  <url><loc>https://supernews-v2.pages.dev/terms.html</loc></url>
+</urlset>`;
 
-  const response = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
-    {
-      headers: {
-        apikey: env.SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`
-      }
+  return new Response(xml, {
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8"
     }
-  );
-
-  if (!response.ok) {
-    return new Response("Sitemap temporarily unavailable", { status: 503 });
-  }
-
-  const articles = await response.json();
-  const paths = ["", "/about.html", "/contact.html", "/privacy.html", "/terms.html"];
-
-  const urls = paths.map(path =>
-    `<url><loc>${base}${path}</loc></url>`
-  );
-
-  for (const a of articles) {
-    urls.push(
-      `<url><loc>${base}/article.html?id=${encodeURIComponent(a.id)}</loc>${a.published_at ? `<lastmod>${new Date(a.published_at).toISOString()}</lastmod>` : ""}</url>`
-    );
-  }
-
-  return new Response(
-    `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`,
-    { headers }
-  );
+  });
 }
