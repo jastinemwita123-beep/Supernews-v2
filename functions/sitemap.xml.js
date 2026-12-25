@@ -3,21 +3,34 @@ export async function onRequest({ env }) {
   const base = "https://supernews-v2.pages.dev";
 
   const headers = {
-    "content-type": "application/xml; charset=utf-8",
-    "cache-control": "public, max-age=300"
+    "Content-Type": "application/xml; charset=utf-8",
+    "Cache-Control": "no-cache"
   };
 
-  const emptySitemap =
-    '<?xml version="1.0" encoding="UTF-8"?>' +
-    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+  const xmlEscape = (value) =>
+    String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
+  const errorResponse = (message) =>
+    new Response(message, {
+      status: 503,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-cache"
+      }
+    });
 
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    return new Response(emptySitemap, { headers });
+    return errorResponse("Missing Supabase environment variables");
   }
 
   try {
     const response = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
+      `${env.SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
       {
         headers: {
           apikey: env.SUPABASE_ANON_KEY,
@@ -27,13 +40,16 @@ export async function onRequest({ env }) {
     );
 
     if (!response.ok) {
-      return new Response("Sitemap temporarily unavailable", {
-        status: 503,
-        headers
-      });
+      return errorResponse(
+        `Supabase API error: ${response.status}`
+      );
     }
 
     const articles = await response.json();
+
+    if (!Array.isArray(articles)) {
+      return errorResponse("Invalid Supabase response");
+    }
 
     const staticPaths = [
       "",
@@ -43,17 +59,22 @@ export async function onRequest({ env }) {
       "/terms.html"
     ];
 
-    const urls = staticPaths.map(path =>
-      `<url><loc>${base}${path}</loc></url>`
-    );
+    const urls = staticPaths.map((path) => {
+      return `<url><loc>${xmlEscape(base + path)}</loc></url>`;
+    });
 
     for (const article of articles) {
+      if (!article.id) continue;
+
+      const articleUrl =
+        `${base}/article.html?id=${encodeURIComponent(article.id)}`;
+
       const lastmod = article.published_at
         ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
         : "";
 
       urls.push(
-        `<url><loc>${base}/article.html?id=${encodeURIComponent(article.id)}</loc>${lastmod}</url>`
+        `<url><loc>${xmlEscape(articleUrl)}</loc>${lastmod}</url>`
       );
     }
 
@@ -63,12 +84,12 @@ export async function onRequest({ env }) {
       urls.join("") +
       '</urlset>';
 
-    return new Response(xml, { headers });
-
-  } catch (error) {
-    return new Response("Sitemap temporarily unavailable", {
-      status: 503,
+    return new Response(xml, {
+      status: 200,
       headers
     });
+
+  } catch (error) {
+    return errorResponse("Sitemap error: " + String(error));
   }
 }
