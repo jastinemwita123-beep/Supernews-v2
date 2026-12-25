@@ -1,16 +1,21 @@
 
-export async function onRequest(context) {
-  const { env } = context;
+export async function onRequest({ env }) {
+  const base = "https://supernews-v2.pages.dev";
+
+  const headers = {
+    "content-type": "application/xml; charset=utf-8",
+    "cache-control": "public, max-age=300"
+  };
+
+  const emptySitemap =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return new Response(emptySitemap, { headers });
+  }
 
   try {
-    if (!env.SUPABASE_URL) {
-      throw new Error("SUPABASE_URL haijapatikana Cloudflare.");
-    }
-
-    if (!env.SUPABASE_ANON_KEY) {
-      throw new Error("SUPABASE_ANON_KEY haijapatikana Cloudflare.");
-    }
-
     const response = await fetch(
       `${env.SUPABASE_URL}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
       {
@@ -22,43 +27,48 @@ export async function onRequest(context) {
     );
 
     if (!response.ok) {
-      throw new Error(`Supabase imerudisha HTTP ${response.status}.`);
+      return new Response("Sitemap temporarily unavailable", {
+        status: 503,
+        headers
+      });
     }
 
     const articles = await response.json();
 
-    const pages = [
-      "https://supernews-v2.pages.dev/",
-      "https://supernews-v2.pages.dev/about.html",
-      "https://supernews-v2.pages.dev/contact.html",
-      "https://supernews-v2.pages.dev/privacy.html",
-      "https://supernews-v2.pages.dev/terms.html"
+    const staticPaths = [
+      "",
+      "/about.html",
+      "/contact.html",
+      "/privacy.html",
+      "/terms.html"
     ];
 
-    const urls = pages.map(url => `<url><loc>${url}</loc></url>`);
+    const urls = staticPaths.map(path =>
+      `<url><loc>${base}${path}</loc></url>`
+    );
 
-    articles.forEach(article => {
-      const url = `https://supernews-v2.pages.dev/article.html?id=${encodeURIComponent(article.id)}&lang=sw`;
-      urls.push(`<url><loc>${url}</loc></url>`);
-    });
+    for (const article of articles) {
+      const lastmod = article.published_at
+        ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
+        : "";
 
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.join("\n")}
-</urlset>`;
+      urls.push(
+        `<url><loc>${base}/article.html?id=${encodeURIComponent(article.id)}</loc>${lastmod}</url>`
+      );
+    }
 
-    return new Response(xml, {
-      headers: {
-        "Content-Type": "application/xml; charset=utf-8"
-      }
-    });
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+      urls.join("") +
+      '</urlset>';
+
+    return new Response(xml, { headers });
 
   } catch (error) {
-    return new Response(error.message || "Unknown error", {
+    return new Response("Sitemap temporarily unavailable", {
       status: 503,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8"
-      }
+      headers
     });
   }
 }
