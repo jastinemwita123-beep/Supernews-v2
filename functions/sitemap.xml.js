@@ -1,17 +1,16 @@
+
 export async function onRequest(context) {
   const { env } = context;
 
-  const baseUrl = "https://supernews-v2.pages.dev";
-
-  const staticPages = [
-    `${baseUrl}/`,
-    `${baseUrl}/about.html`,
-    `${baseUrl}/contact.html`,
-    `${baseUrl}/privacy.html`,
-    `${baseUrl}/terms.html`
-  ];
-
   try {
+    if (!env.SUPABASE_URL) {
+      throw new Error("SUPABASE_URL haijapatikana Cloudflare.");
+    }
+
+    if (!env.SUPABASE_ANON_KEY) {
+      throw new Error("SUPABASE_ANON_KEY haijapatikana Cloudflare.");
+    }
+
     const response = await fetch(
       `${env.SUPABASE_URL}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
       {
@@ -23,40 +22,43 @@ export async function onRequest(context) {
     );
 
     if (!response.ok) {
-      throw new Error(`Supabase error: ${response.status}`);
+      throw new Error(`Supabase imerudisha HTTP ${response.status}.`);
     }
 
     const articles = await response.json();
 
-    const articleUrls = articles.map(article => {
-      const url = `${baseUrl}/article.html?id=${encodeURIComponent(article.id)}&lang=sw`;
-      const lastmod = article.published_at
-        ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
-        : "";
+    const pages = [
+      "https://supernews-v2.pages.dev/",
+      "https://supernews-v2.pages.dev/about.html",
+      "https://supernews-v2.pages.dev/contact.html",
+      "https://supernews-v2.pages.dev/privacy.html",
+      "https://supernews-v2.pages.dev/terms.html"
+    ];
 
-      return `<url><loc>${url}</loc>${lastmod}</url>`;
+    const urls = pages.map(url => `<url><loc>${url}</loc></url>`);
+
+    articles.forEach(article => {
+      const url = `https://supernews-v2.pages.dev/article.html?id=${encodeURIComponent(article.id)}&lang=sw`;
+      urls.push(`<url><loc>${url}</loc></url>`);
     });
-
-    const staticUrls = staticPages.map(url =>
-      `<url><loc>${url}</loc></url>`
-    );
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${[...staticUrls, ...articleUrls].join("\n")}
+${urls.join("\n")}
 </urlset>`;
 
     return new Response(xml, {
       headers: {
-        "Content-Type": "application/xml; charset=utf-8",
-        "Cache-Control": "public, max-age=300"
+        "Content-Type": "application/xml; charset=utf-8"
       }
     });
 
   } catch (error) {
-    return new Response("Sitemap generation failed. Please try again.", {
+    return new Response(error.message || "Unknown error", {
       status: 503,
-      headers: { "Content-Type": "text/plain; charset=utf-8" }
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8"
+      }
     });
   }
 }
