@@ -52,7 +52,7 @@ export async function onRequest({ request, env }) {
     apiUrl.searchParams.set("status", "eq.published");
     apiUrl.searchParams.set(
       "select",
-      "id,title_sw,title_en,content_sw,content_en,category,published_at"
+      "id,title_sw,title_en,content_sw,content_en,category,published_at,image_url"
     );
     apiUrl.searchParams.set("limit", "1");
 
@@ -113,7 +113,19 @@ export async function onRequest({ request, env }) {
     const languageUrl = new URL(request.url);
     languageUrl.searchParams.set("lang", lang === "sw" ? "en" : "sw");
 
-    // Article structured data: hakuna Author kwa sababu mfumo hauna mwandishi.
+    // Hakiki picha iliyohifadhiwa Supabase
+    let imageUrl = "";
+
+    try {
+      const candidate = new URL(article.image_url || "");
+      if (candidate.protocol === "https:" || candidate.protocol === "http:") {
+        imageUrl = candidate.toString();
+      }
+    } catch {
+      imageUrl = "";
+    }
+
+    // SEO structured data
     const schema = {
       "@context": "https://schema.org",
       "@type": "Article",
@@ -131,8 +143,14 @@ export async function onRequest({ request, env }) {
       "inLanguage": lang
     };
 
-    if (article.published_at &&
-        !Number.isNaN(Date.parse(article.published_at))) {
+    if (imageUrl) {
+      schema.image = [imageUrl];
+    }
+
+    if (
+      article.published_at &&
+      !Number.isNaN(Date.parse(article.published_at))
+    ) {
       schema.datePublished = new Date(article.published_at).toISOString();
     }
 
@@ -140,6 +158,15 @@ export async function onRequest({ request, env }) {
       .replace(/</g, "\\u003c")
       .replace(/>/g, "\\u003e")
       .replace(/&/g, "\\u0026");
+
+    const imageHtml = imageUrl
+      ? `<img
+          src="${escapeHtml(imageUrl)}"
+          alt="${safeTitle}"
+          loading="eager"
+          style="display:block;width:100%;height:auto;max-height:520px;object-fit:cover;border-radius:12px;margin:18px 0;"
+        >`
+      : "";
 
     const languageLabel = lang === "sw"
       ? "Read in English"
@@ -162,10 +189,12 @@ export async function onRequest({ request, env }) {
 <meta property="og:title" content="${safeTitle}">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${escapeHtml(canonical.toString())}">
+${imageUrl ? `<meta property="og:image" content="${escapeHtml(imageUrl)}">` : ""}
 
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${safeTitle}">
 <meta name="twitter:description" content="${description}">
+${imageUrl ? `<meta name="twitter:image" content="${escapeHtml(imageUrl)}">` : ""}
 
 <script type="application/ld+json">${schemaJson}</script>
 
@@ -190,6 +219,9 @@ export async function onRequest({ request, env }) {
 <article id="articleContent">
 <p class="meta">${safeCategory} · ${escapeHtml(date)}</p>
 <h1 class="article-title">${safeTitle}</h1>
+
+${imageHtml}
+
 <div class="article-body">${safeBody}</div>
 
 <a class="small-button" href="${escapeHtml(languageUrl.toString())}">
