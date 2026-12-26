@@ -25,7 +25,6 @@ export async function onRequest({ request, env }) {
   const id = requestUrl.searchParams.get("id");
   const lang = requestUrl.searchParams.get("lang") === "en" ? "en" : "sw";
 
-  const siteUrl = requestUrl.origin;
   const supabaseUrl = (env.SUPABASE_URL || "").replace(/\/+$/, "");
   const anonKey = env.SUPABASE_ANON_KEY;
 
@@ -86,16 +85,20 @@ export async function onRequest({ request, env }) {
 
     const safeTitle = escapeHtml(title);
     const safeCategory = escapeHtml(article.category || "Makala");
+
+    const plainDescription = String(body || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+
+    const description = escapeHtml(plainDescription);
+
     const safeBody = String(body || "")
       .split(/\n{2,}/)
       .map(paragraph =>
         `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`
       )
       .join("");
-
-    const description = escapeHtml(
-      String(body || "").replace(/\s+/g, " ").trim().slice(0, 160)
-    );
 
     const date = article.published_at
       ? new Date(article.published_at).toLocaleDateString(
@@ -107,13 +110,40 @@ export async function onRequest({ request, env }) {
     const canonical = new URL(request.url);
     canonical.searchParams.delete("lang");
 
-    const otherLang = lang === "sw" ? "en" : "sw";
+    const languageUrl = new URL(request.url);
+    languageUrl.searchParams.set("lang", lang === "sw" ? "en" : "sw");
+
+    // Article structured data: hakuna Author kwa sababu mfumo hauna mwandishi.
+    const schema = {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      "headline": String(title || ""),
+      "description": plainDescription,
+      "mainEntityOfPage": {
+        "@type": "WebPage",
+        "@id": canonical.toString()
+      },
+      "publisher": {
+        "@type": "Organization",
+        "name": "SUPERNEWS!",
+        "url": "https://supernews-v2.pages.dev/"
+      },
+      "inLanguage": lang
+    };
+
+    if (article.published_at &&
+        !Number.isNaN(Date.parse(article.published_at))) {
+      schema.datePublished = new Date(article.published_at).toISOString();
+    }
+
+    const schemaJson = JSON.stringify(schema)
+      .replace(/</g, "\\u003c")
+      .replace(/>/g, "\\u003e")
+      .replace(/&/g, "\\u0026");
+
     const languageLabel = lang === "sw"
       ? "Read in English"
       : "Soma kwa Kiswahili";
-
-    const languageUrl = new URL(request.url);
-    languageUrl.searchParams.set("lang", otherLang);
 
     const html = `<!doctype html>
 <html lang="${lang}">
@@ -124,6 +154,7 @@ export async function onRequest({ request, env }) {
 <title>${safeTitle} | SUPERNEWS!</title>
 <meta name="description" content="${description}">
 <meta name="robots" content="index,follow">
+
 <link rel="canonical" href="${escapeHtml(canonical.toString())}">
 
 <meta property="og:type" content="article">
@@ -135,6 +166,8 @@ export async function onRequest({ request, env }) {
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="${safeTitle}">
 <meta name="twitter:description" content="${description}">
+
+<script type="application/ld+json">${schemaJson}</script>
 
 <link rel="stylesheet" href="/style.css">
 <meta name="theme-color" content="#087443">
@@ -158,6 +191,7 @@ export async function onRequest({ request, env }) {
 <p class="meta">${safeCategory} · ${escapeHtml(date)}</p>
 <h1 class="article-title">${safeTitle}</h1>
 <div class="article-body">${safeBody}</div>
+
 <a class="small-button" href="${escapeHtml(languageUrl.toString())}">
 ${languageLabel}
 </a>
