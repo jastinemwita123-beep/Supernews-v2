@@ -1,6 +1,6 @@
 
 export async function onRequest({ env }) {
-  const base = "https://supernews-v2.pages.dev";
+  const BASE_URL = "https://supernews-v2.pages.dev";
 
   const headers = {
     "Content-Type": "application/xml; charset=utf-8",
@@ -8,8 +8,8 @@ export async function onRequest({ env }) {
     "X-Content-Type-Options": "nosniff"
   };
 
-  const xmlEscape = value =>
-    String(value ?? "").replace(/[&<>"']/g, char => ({
+  const escapeXML = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (char) => ({
       "&": "&amp;",
       "<": "&lt;",
       ">": "&gt;",
@@ -18,34 +18,38 @@ export async function onRequest({ env }) {
     })[char]);
 
   const errorResponse = () =>
-    new Response("Unable to generate sitemap", {
-      status: 503,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "no-cache"
+    new Response(
+      "Sitemap temporarily unavailable",
+      {
+        status: 503,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store"
+        }
       }
-    });
+    );
 
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
     return errorResponse();
   }
 
   try {
-    const supabaseBase = env.SUPABASE_URL.replace(/\/+$/, "");
+    const supabaseURL = env.SUPABASE_URL.replace(/\/+$/, "");
 
-    const apiUrl = new URL(
-      `${supabaseBase}/rest/v1/articles`
+    const apiURL = new URL(
+      `${supabaseURL}/rest/v1/articles`
     );
 
-    apiUrl.searchParams.set(
+    apiURL.searchParams.set(
       "select",
       "id,title_en,content_en,published_at"
     );
 
-    apiUrl.searchParams.set("status", "eq.published");
-    apiUrl.searchParams.set("order", "published_at.desc");
+    apiURL.searchParams.set("status", "eq.published");
+    apiURL.searchParams.set("order", "published_at.desc");
 
-    const response = await fetch(apiUrl.toString(), {
+    const response = await fetch(apiURL.toString(), {
+      method: "GET",
       headers: {
         apikey: env.SUPABASE_ANON_KEY,
         Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
@@ -54,6 +58,7 @@ export async function onRequest({ env }) {
     });
 
     if (!response.ok) {
+      console.error("Supabase sitemap request failed:", response.status);
       return errorResponse();
     }
 
@@ -65,84 +70,113 @@ export async function onRequest({ env }) {
 
     const urls = [];
 
-    // Kurasa za kawaida
-    const staticPaths = [
-      "",
-      "/about.html",
-      "/contact.html",
-      "/privacy.html",
-      "/terms.html"
+    // Kurasa kuu za tovuti
+    const staticPages = [
+      BASE_URL,
+      `${BASE_URL}/about.html`,
+      `${BASE_URL}/contact.html`,
+      `${BASE_URL}/privacy.html`,
+      `${BASE_URL}/terms.html`
     ];
 
-    for (const path of staticPaths) {
-      urls.push(
-        `<url><loc>${xmlEscape(base + path)}</loc></url>`
-      );
+    for (const page of staticPages) {
+      urls.push(`
+        <url>
+          <loc>${escapeXML(page)}</loc>
+        </url>
+      `);
     }
 
-    // Makala zilizochapishwa
+    // Makala zote zilizochapishwa
     for (const article of articles) {
       if (article.id === null || article.id === undefined) {
         continue;
       }
 
-      const swUrl = new URL("/article.html", base);
-      swUrl.searchParams.set("id", String(article.id));
-      swUrl.searchParams.set("lang", "sw");
-
-      const enUrl = new URL("/article.html", base);
-      enUrl.searchParams.set("id", String(article.id));
-      enUrl.searchParams.set("lang", "en");
+      const swURL = new URL("/article.html", BASE_URL);
+      swURL.searchParams.set("id", String(article.id));
+      swURL.searchParams.set("lang", "sw");
 
       const hasEnglish =
         Boolean(String(article.title_en || "").trim()) &&
         Boolean(String(article.content_en || "").trim());
 
-      const lastmod = article.published_at &&
+      const lastmod =
+        article.published_at &&
         !Number.isNaN(Date.parse(article.published_at))
           ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
           : "";
 
-      // Kiswahili
-      const swAlternates = hasEnglish
-        ? `
-          <xhtml:link rel="alternate"
-            hreflang="sw"
-            href="${xmlEscape(swUrl.toString())}"/>
-          <xhtml:link rel="alternate"
-            hreflang="en"
-            href="${xmlEscape(enUrl.toString())}"/>
-          <xhtml:link rel="alternate"
-            hreflang="x-default"
-            href="${xmlEscape(swUrl.toString())}"/>`
-        : "";
-
+      // Makala ya Kiswahili
       urls.push(`
         <url>
-          <loc>${xmlEscape(swUrl.toString())}</loc>
+          <loc>${escapeXML(swURL.toString())}</loc>
           ${lastmod}
-          ${swAlternates}
+          ${
+            hasEnglish
+              ? `
+                <xhtml:link
+                  rel="alternate"
+                  hreflang="sw"
+                  href="${escapeXML(swURL.toString())}"
+                />
+                <xhtml:link
+                  rel="alternate"
+                  hreflang="en"
+                  href="${escapeXML(
+                    new URL(
+                      `/article.html?id=${encodeURIComponent(article.id)}&lang=en`,
+                      BASE_URL
+                    ).toString()
+                  )}"
+                />
+                <xhtml:link
+                  rel="alternate"
+                  hreflang="x-default"
+                  href="${escapeXML(swURL.toString())}"
+                />
+              `
+              : ""
+          }
         </url>
       `);
 
-      // Kiingereza ikiwa tafsiri ipo
+      // Makala ya Kiingereza ikiwa tafsiri ipo
       if (hasEnglish) {
+        const enURL = new URL("/article.html", BASE_URL);
+        enURL.searchParams.set("id", String(article.id));
+        enURL.searchParams.set("lang", "en");
+
         urls.push(`
           <url>
-            <loc>${xmlEscape(enUrl.toString())}</loc>
+            <loc>${escapeXML(enURL.toString())}</loc>
             ${lastmod}
-            ${swAlternates}
+            <xhtml:link
+              rel="alternate"
+              hreflang="sw"
+              href="${escapeXML(swURL.toString())}"
+            />
+            <xhtml:link
+              rel="alternate"
+              hreflang="en"
+              href="${escapeXML(enURL.toString())}"
+            />
+            <xhtml:link
+              rel="alternate"
+              hreflang="x-default"
+              href="${escapeXML(swURL.toString())}"
+            />
           </url>
         `);
       }
     }
 
-    const xml =
-      '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" ' +
-      'xmlns:xhtml="http://www.w3.org/1999/xhtml">' +
-      urls.join("") +
-      '</urlset>';
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  ${urls.join("\n")}
+</urlset>`;
 
     return new Response(xml, {
       status: 200,
@@ -150,7 +184,7 @@ export async function onRequest({ env }) {
     });
 
   } catch (error) {
-    console.error("SUPERNEWS sitemap error:", error);
+    console.error("SUPERNEWS sitemap generation error:", error);
     return errorResponse();
   }
 }
