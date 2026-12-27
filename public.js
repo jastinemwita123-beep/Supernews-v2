@@ -3,7 +3,6 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-
   const cfg = window.SUPERNEWS_CONFIG || {};
 
   const list = $('articleList');
@@ -34,6 +33,7 @@
 
   let all = [];
   let active = 'all';
+  let supabaseLoaded = false;
 
   const t = {
     sw: {
@@ -45,8 +45,7 @@
       empty: 'Hakuna makala iliyopatikana.',
       read: 'Soma makala',
       category: 'Makala',
-      loading: 'Inapakia makala...',
-      error: 'Imeshindikana kupakia makala. Tafadhali jaribu tena.',
+      error: 'Imeshindikana kupakia makala. Jaribu tena.',
       connection: 'Supabase bado haijaunganishwa.'
     },
     en: {
@@ -58,18 +57,15 @@
       empty: 'No articles found.',
       read: 'Read article',
       category: 'Article',
-      loading: 'Loading articles...',
       error: 'Could not load articles. Please try again.',
       connection: 'Supabase is not connected.'
     }
   };
 
   const val = (article, sw, en) => {
-    if (lang === 'en') {
-      return article[en] || article[sw] || '';
-    }
-
-    return article[sw] || article[en] || '';
+    return lang === 'en'
+      ? article[en] || article[sw] || ''
+      : article[sw] || article[en] || '';
   };
 
   function date(value) {
@@ -87,24 +83,6 @@
         year: 'numeric'
       }
     );
-  }
-
-  function showMessage(message) {
-    list.replaceChildren();
-
-    const box = document.createElement('div');
-    box.className = 'empty';
-
-    const heading = document.createElement('h2');
-    heading.textContent = 'SUPERNEWS!';
-
-    const paragraph = document.createElement('p');
-    paragraph.textContent = message;
-
-    box.append(heading, paragraph);
-    list.appendChild(box);
-
-    if (more) more.hidden = true;
   }
 
   function safeImageUrl(value) {
@@ -133,34 +111,138 @@
     return url.href;
   }
 
-  function applyLang() {
-    document.documentElement.lang = lang;
+  // Soma makala zilizopo tayari kwenye HTML ya Cloudflare
+  function getServerArticles() {
+    const cards = list.querySelectorAll('article.article-card');
 
-    langToggle.textContent =
-      lang === 'sw' ? 'English' : 'Kiswahili';
+    return Array.from(cards).map(card => {
+      const titleLink = card.querySelector('h2 a');
+      const image = card.querySelector('img');
+      const meta = card.querySelector('.meta');
+      const description = card.querySelector('.card-copy > p:not(.meta)');
 
-    if (introTitle) {
-      introTitle.textContent = t[lang].intro;
+      const href = titleLink?.getAttribute('href') || '';
+
+      let id = '';
+
+      try {
+        id = new URL(href, window.location.origin)
+          .searchParams.get('id') || '';
+      } catch (_) {}
+
+      return {
+        id,
+        title_sw: titleLink?.textContent?.trim() || '',
+        title_en: '',
+        content_sw: description?.textContent?.trim() || '',
+        content_en: '',
+        image_url: image?.getAttribute('src') || '',
+        category: meta?.textContent?.split('·')[0]?.trim() || '',
+        published_at: '',
+        serverRendered: true,
+        href
+      };
+    }).filter(article => article.id);
+  }
+
+  // Hifadhi HTML ya server; usiifute wakati wa hitilafu
+  const serverArticles = getServerArticles();
+
+  function showMessage(message) {
+    if (serverArticles.length) {
+      console.warn('SUPERNEWS:', message);
+      return;
     }
 
-    if (introText) {
-      introText.textContent = t[lang].welcome;
+    list.replaceChildren();
+
+    const box = document.createElement('div');
+    box.className = 'empty';
+
+    const heading = document.createElement('h2');
+    heading.textContent = 'SUPERNEWS!';
+
+    const paragraph = document.createElement('p');
+    paragraph.textContent = message;
+
+    box.append(heading, paragraph);
+    list.appendChild(box);
+
+    if (more) more.hidden = true;
+  }
+
+  function createArticleCard(article) {
+    const title = val(article, 'title_sw', 'title_en');
+    const body = val(article, 'content_sw', 'content_en');
+
+    const card = document.createElement('article');
+    card.className = 'article-card';
+
+    const href = article.serverRendered && article.href
+      ? article.href
+      : articleURL(article);
+
+    const imageUrl = safeImageUrl(article.image_url);
+
+    if (imageUrl) {
+      const imageLink = document.createElement('a');
+      imageLink.href = href;
+      imageLink.setAttribute('aria-label', title);
+
+      const image = document.createElement('img');
+      image.src = imageUrl;
+      image.alt = title;
+      image.loading = 'lazy';
+      image.decoding = 'async';
+
+      imageLink.appendChild(image);
+      card.appendChild(imageLink);
     }
 
-    search.placeholder = t[lang].search;
+    const copy = document.createElement('div');
+    copy.className = 'card-copy';
 
-    renderCats();
-    render();
+    const meta = document.createElement('p');
+    meta.className = 'meta';
+
+    meta.textContent =
+      `${article.category || t[lang].category}` +
+      (date(article.published_at)
+        ? ` · ${date(article.published_at)}`
+        : '');
+
+    const heading = document.createElement('h2');
+    const titleLink = document.createElement('a');
+
+    titleLink.href = href;
+    titleLink.textContent = title;
+
+    heading.appendChild(titleLink);
+
+    const description = document.createElement('p');
+    description.textContent =
+      body.slice(0, 180) +
+      (body.length > 180 ? '…' : '');
+
+    const readLink = document.createElement('a');
+    readLink.className = 'read-link';
+    readLink.href = href;
+    readLink.textContent = t[lang].read;
+
+    copy.append(meta, heading, description, readLink);
+    card.appendChild(copy);
+
+    return card;
   }
 
   function renderCats() {
+    cats.replaceChildren();
+
     const categories = [
       ...new Set(
         all.map(article => article.category).filter(Boolean)
       )
     ];
-
-    cats.replaceChildren();
 
     const items = [
       { value: 'all', label: t[lang].all },
@@ -200,80 +282,17 @@
       article.content_sw,
       article.content_en,
       article.category
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLocaleLowerCase();
+    ].filter(Boolean).join(' ').toLocaleLowerCase();
 
     return searchable.includes(query);
   }
 
-  function createArticleCard(article) {
-    const title = val(article, 'title_sw', 'title_en');
-    const body = val(article, 'content_sw', 'content_en');
-
-    const card = document.createElement('article');
-    card.className = 'article-card';
-
-    const href = articleURL(article);
-
-    // Picha yenye kiungo cha makala
-    const imageUrl = safeImageUrl(article.image_url);
-
-    if (imageUrl) {
-      const imageLink = document.createElement('a');
-      imageLink.href = href;
-      imageLink.setAttribute('aria-label', title);
-
-      const image = document.createElement('img');
-      image.src = imageUrl;
-      image.alt = title;
-      image.loading = 'lazy';
-      image.decoding = 'async';
-
-      imageLink.appendChild(image);
-      card.appendChild(imageLink);
+  function render() {
+    // Ikiwa Supabase haijapakia, acha HTML ya server ionekane
+    if (!supabaseLoaded) {
+      return;
     }
 
-    const copy = document.createElement('div');
-    copy.className = 'card-copy';
-
-    const meta = document.createElement('p');
-    meta.className = 'meta';
-
-    meta.textContent =
-      `${article.category || t[lang].category}` +
-      (date(article.published_at)
-        ? ` · ${date(article.published_at)}`
-        : '');
-
-    const heading = document.createElement('h2');
-
-    const titleLink = document.createElement('a');
-    titleLink.href = href;
-    titleLink.textContent = title;
-
-    heading.appendChild(titleLink);
-
-    const description = document.createElement('p');
-
-    description.textContent =
-      body.slice(0, 180) +
-      (body.length > 180 ? '…' : '');
-
-    const readLink = document.createElement('a');
-    readLink.className = 'read-link';
-    readLink.href = href;
-    readLink.textContent = t[lang].read;
-
-    copy.append(meta, heading, description, readLink);
-    card.appendChild(copy);
-
-    return card;
-  }
-
-  // Onyesha makala zote na viungo vyake kwenye HTML DOM
-  function render() {
     const query = search.value
       .trim()
       .toLocaleLowerCase();
@@ -304,8 +323,29 @@
 
     list.appendChild(fragment);
 
-    // Makala zote zinaonekana bila kubonyeza Load More
     if (more) more.hidden = true;
+  }
+
+  function applyLang() {
+    document.documentElement.lang = lang;
+
+    langToggle.textContent =
+      lang === 'sw' ? 'English' : 'Kiswahili';
+
+    if (introTitle) {
+      introTitle.textContent = t[lang].intro;
+    }
+
+    if (introText) {
+      introText.textContent = t[lang].welcome;
+    }
+
+    search.placeholder = t[lang].search;
+
+    if (supabaseLoaded) {
+      renderCats();
+      render();
+    }
   }
 
   // Kubadilisha lugha
@@ -318,6 +358,9 @@
 
     applyLang();
   });
+
+  // Utafutaji
+  search.addEventListener('input', render);
 
   // Supabase connection
   const connected =
@@ -335,8 +378,6 @@
     return;
   }
 
-  showMessage(t[lang].loading);
-
   let db;
 
   try {
@@ -347,10 +388,11 @@
   } catch (error) {
     console.error('SUPERNEWS Supabase:', error);
     showMessage(t[lang].connection);
+    applyLang();
     return;
   }
 
-  // Pakua makala zote zilizochapishwa
+  // Pakua makala kutoka Supabase
   db.from('articles')
     .select(
       'id,title_sw,title_en,content_sw,content_en,image_url,category,published_at'
@@ -371,15 +413,15 @@
           )
         : [];
 
+      supabaseLoaded = true;
+
+      renderCats();
       applyLang();
     })
     .catch(error => {
       console.error('SUPERNEWS connection:', error);
       showMessage(t[lang].error);
     });
-
-  // Utafutaji
-  search.addEventListener('input', render);
 
   // Service Worker
   if ('serviceWorker' in navigator) {
@@ -393,4 +435,3 @@
   }
 
 })();
-
