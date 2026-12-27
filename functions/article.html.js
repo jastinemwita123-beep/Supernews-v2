@@ -92,27 +92,44 @@ export async function onRequest({ request, env }) {
       );
     }
 
-    // Chagua lugha ya makala
-    const title = String(
-      lang === "en"
-        ? (article.title_en || article.title_sw)
-        : (article.title_sw || article.title_en)
-    ).trim();
+    const swTitle = String(article.title_sw || article.title_en || "").trim();
+    const enTitle = String(article.title_en || "").trim();
 
-    const body = String(
-      lang === "en"
-        ? (article.content_en || article.content_sw)
-        : (article.content_sw || article.content_en)
-    ).trim();
+    const swBody = String(article.content_sw || article.content_en || "").trim();
+    const enBody = String(article.content_en || "").trim();
+
+    const hasEnglish = Boolean(enTitle && enBody);
+
+    const title = lang === "en" && hasEnglish
+      ? enTitle
+      : swTitle;
+
+    const body = lang === "en" && hasEnglish
+      ? enBody
+      : swBody;
+
+    if (!title || !body) {
+      return errorPage(
+        lang === "en" ? "Article not found." : "Makala haijapatikana.",
+        404
+      );
+    }
 
     const safeTitle = escapeHtml(title);
-    const safeCategory = escapeHtml(
-      article.category || (lang === "en" ? "News" : "Makala")
-    );
 
-    // Tengeneza description ya SEO
+    const category = String(
+      article.category || (lang === "en" ? "News" : "Habari")
+    ).trim();
+
+    const safeCategory = escapeHtml(category);
+
+    // Tengeneza maelezo mafupi ya makala kwa SEO
     const plainDescription = body
       .replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 160) || title;
@@ -136,7 +153,7 @@ export async function onRequest({ request, env }) {
         )
       : "";
 
-    // URL za lugha zote
+    // URL kuu ya makala
     const canonical = new URL("/article.html", requestUrl.origin);
     canonical.searchParams.set("id", String(article.id));
     canonical.searchParams.set("lang", lang);
@@ -147,7 +164,7 @@ export async function onRequest({ request, env }) {
     const enUrl = new URL(canonical);
     enUrl.searchParams.set("lang", "en");
 
-    // Hakiki picha
+    // Hakiki picha ya makala
     let imageUrl = "";
 
     try {
@@ -160,7 +177,7 @@ export async function onRequest({ request, env }) {
       imageUrl = "";
     }
 
-    // Tengeneza maudhui ya makala
+    // Tengeneza maudhui yanayoonekana bila JavaScript
     const safeBody = body
       .split(/\n{2,}/)
       .map(paragraph =>
@@ -174,7 +191,7 @@ export async function onRequest({ request, env }) {
       "@type": "NewsArticle",
       "headline": title,
       "description": plainDescription,
-      "articleSection": article.category || "",
+      "articleSection": category,
       "mainEntityOfPage": {
         "@type": "WebPage",
         "@id": canonical.toString()
@@ -182,7 +199,7 @@ export async function onRequest({ request, env }) {
       "publisher": {
         "@type": "Organization",
         "name": "SUPERNEWS!",
-        "url": "https://supernews-v2.pages.dev/"
+        "url": `${requestUrl.origin}/`
       },
       "inLanguage": lang
     };
@@ -200,7 +217,6 @@ export async function onRequest({ request, env }) {
       .replace(/>/g, "\\u003e")
       .replace(/&/g, "\\u0026");
 
-    // Picha
     const imageHtml = imageUrl
       ? `<img
           src="${escapeHtml(imageUrl)}"
@@ -214,6 +230,10 @@ export async function onRequest({ request, env }) {
     const languageLabel = lang === "sw"
       ? "Read in English"
       : "Soma kwa Kiswahili";
+
+    const languageUrl = lang === "sw"
+      ? enUrl.toString()
+      : swUrl.toString();
 
     const homeLabel = lang === "en" ? "Home" : "Mwanzo";
     const aboutLabel = lang === "en" ? "About Us" : "Kuhusu";
@@ -235,7 +255,7 @@ export async function onRequest({ request, env }) {
 <link rel="canonical" href="${escapeHtml(canonical.toString())}">
 
 <link rel="alternate" hreflang="sw" href="${escapeHtml(swUrl.toString())}">
-<link rel="alternate" hreflang="en" href="${escapeHtml(enUrl.toString())}">
+${hasEnglish ? `<link rel="alternate" hreflang="en" href="${escapeHtml(enUrl.toString())}">` : ""}
 <link rel="alternate" hreflang="x-default" href="${escapeHtml(swUrl.toString())}">
 
 <meta property="og:type" content="article">
@@ -243,7 +263,7 @@ export async function onRequest({ request, env }) {
 <meta property="og:title" content="${safeTitle}">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${escapeHtml(canonical.toString())}">
-<meta property="og:locale" content="${lang === "en" ? "en_US" : "sw_TZ"}">
+<meta property="og:locale" content="${lang === "en" && hasEnglish ? "en_US" : "sw_TZ"}">
 
 ${imageUrl ? `<meta property="og:image" content="${escapeHtml(imageUrl)}">` : ""}
 
@@ -289,11 +309,9 @@ ${imageHtml}
 ${safeBody}
 </div>
 
-<a class="small-button" href="${escapeHtml(
-  lang === "sw" ? enUrl.toString() : swUrl.toString()
-)}">
+${hasEnglish || lang === "en" ? `<a class="small-button" href="${escapeHtml(languageUrl)}">
 ${languageLabel}
-</a>
+</a>` : ""}
 
 </article>
 </main>
