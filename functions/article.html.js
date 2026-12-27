@@ -22,27 +22,36 @@ function makePage(content, status = 200) {
 
 export async function onRequest({ request, env }) {
   const requestUrl = new URL(request.url);
+
   const id = requestUrl.searchParams.get("id");
-  const lang = requestUrl.searchParams.get("lang") === "en" ? "en" : "sw";
+  const lang = requestUrl.searchParams.get("lang") === "en"
+    ? "en"
+    : "sw";
 
   const supabaseUrl = (env.SUPABASE_URL || "").replace(/\/+$/, "");
   const anonKey = env.SUPABASE_ANON_KEY;
 
   const errorPage = (message, status) => makePage(`<!doctype html>
-<html lang="sw">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SUPERNEWS! | Makala</title>
+<title>${lang === "en" ? "Article | SUPERNEWS!" : "Makala | SUPERNEWS!"}</title>
+<meta name="robots" content="noindex,follow">
 </head>
 <body>
+<main>
 <h1>${escapeHtml(message)}</h1>
-<a href="/">Rudi mwanzo</a>
+<a href="/">${lang === "en" ? "Back to Home" : "Rudi mwanzo"}</a>
+</main>
 </body>
 </html>`, status);
 
   if (!id || !supabaseUrl || !anonKey) {
-    return errorPage("Makala haijapatikana / Article not found", 404);
+    return errorPage(
+      lang === "en" ? "Article not found." : "Makala haijapatikana.",
+      404
+    );
   }
 
   try {
@@ -65,72 +74,107 @@ export async function onRequest({ request, env }) {
     });
 
     if (!result.ok) {
-      return errorPage("Imeshindikana kupata makala. Jaribu tena baadaye.", 502);
+      return errorPage(
+        lang === "en"
+          ? "Unable to load this article. Please try again later."
+          : "Imeshindikana kupata makala. Jaribu tena baadaye.",
+        502
+      );
     }
 
     const rows = await result.json();
     const article = rows?.[0];
 
     if (!article) {
-      return errorPage("Makala haijapatikana / Article not found", 404);
+      return errorPage(
+        lang === "en" ? "Article not found." : "Makala haijapatikana.",
+        404
+      );
     }
 
-    const title = lang === "en"
-      ? (article.title_en || article.title_sw)
-      : (article.title_sw || article.title_en);
+    // Chagua lugha ya makala
+    const title = String(
+      lang === "en"
+        ? (article.title_en || article.title_sw)
+        : (article.title_sw || article.title_en)
+    ).trim();
 
-    const body = lang === "en"
-      ? (article.content_en || article.content_sw)
-      : (article.content_sw || article.content_en);
+    const body = String(
+      lang === "en"
+        ? (article.content_en || article.content_sw)
+        : (article.content_sw || article.content_en)
+    ).trim();
 
     const safeTitle = escapeHtml(title);
-    const safeCategory = escapeHtml(article.category || "Makala");
+    const safeCategory = escapeHtml(
+      article.category || (lang === "en" ? "News" : "Makala")
+    );
 
-    const plainDescription = String(body || "")
+    // Tengeneza description ya SEO
+    const plainDescription = body
+      .replace(/<[^>]*>/g, " ")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 160);
+      .slice(0, 160) || title;
 
     const description = escapeHtml(plainDescription);
 
-    const safeBody = String(body || "")
-      .split(/\n{2,}/)
-      .map(paragraph =>
-        `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`
-      )
-      .join("");
+    // Tarehe ya kuchapishwa
+    const publishedDate = article.published_at &&
+      !Number.isNaN(Date.parse(article.published_at))
+        ? new Date(article.published_at).toISOString()
+        : "";
 
-    const date = article.published_at
-      ? new Date(article.published_at).toLocaleDateString(
+    const displayDate = publishedDate
+      ? new Date(publishedDate).toLocaleDateString(
           lang === "en" ? "en-US" : "sw-TZ",
-          { day: "numeric", month: "long", year: "numeric" }
+          {
+            day: "numeric",
+            month: "long",
+            year: "numeric"
+          }
         )
       : "";
 
-    const canonical = new URL(request.url);
-    canonical.searchParams.delete("lang");
+    // URL za lugha zote
+    const canonical = new URL("/article.html", requestUrl.origin);
+    canonical.searchParams.set("id", String(article.id));
+    canonical.searchParams.set("lang", lang);
 
-    const languageUrl = new URL(request.url);
-    languageUrl.searchParams.set("lang", lang === "sw" ? "en" : "sw");
+    const swUrl = new URL(canonical);
+    swUrl.searchParams.set("lang", "sw");
 
-    // Hakiki picha iliyohifadhiwa Supabase
+    const enUrl = new URL(canonical);
+    enUrl.searchParams.set("lang", "en");
+
+    // Hakiki picha
     let imageUrl = "";
 
     try {
       const candidate = new URL(article.image_url || "");
-      if (candidate.protocol === "https:" || candidate.protocol === "http:") {
+
+      if (candidate.protocol === "https:") {
         imageUrl = candidate.toString();
       }
     } catch {
       imageUrl = "";
     }
 
-    // SEO structured data
+    // Tengeneza maudhui ya makala
+    const safeBody = body
+      .split(/\n{2,}/)
+      .map(paragraph =>
+        `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`
+      )
+      .join("");
+
+    // Structured Data kwa Google
     const schema = {
       "@context": "https://schema.org",
-      "@type": "Article",
-      "headline": String(title || ""),
+      "@type": "NewsArticle",
+      "headline": title,
       "description": plainDescription,
+      "articleSection": article.category || "",
       "mainEntityOfPage": {
         "@type": "WebPage",
         "@id": canonical.toString()
@@ -147,11 +191,8 @@ export async function onRequest({ request, env }) {
       schema.image = [imageUrl];
     }
 
-    if (
-      article.published_at &&
-      !Number.isNaN(Date.parse(article.published_at))
-    ) {
-      schema.datePublished = new Date(article.published_at).toISOString();
+    if (publishedDate) {
+      schema.datePublished = publishedDate;
     }
 
     const schemaJson = JSON.stringify(schema)
@@ -159,11 +200,13 @@ export async function onRequest({ request, env }) {
       .replace(/>/g, "\\u003e")
       .replace(/&/g, "\\u0026");
 
+    // Picha
     const imageHtml = imageUrl
       ? `<img
           src="${escapeHtml(imageUrl)}"
           alt="${safeTitle}"
           loading="eager"
+          decoding="async"
           style="display:block;width:100%;height:auto;max-height:520px;object-fit:cover;border-radius:12px;margin:18px 0;"
         >`
       : "";
@@ -172,26 +215,41 @@ export async function onRequest({ request, env }) {
       ? "Read in English"
       : "Soma kwa Kiswahili";
 
+    const homeLabel = lang === "en" ? "Home" : "Mwanzo";
+    const aboutLabel = lang === "en" ? "About Us" : "Kuhusu";
+    const contactLabel = lang === "en" ? "Contact Us" : "Mawasiliano";
+    const adminLabel = lang === "en" ? "Admin" : "Msimamizi";
+
     const html = `<!doctype html>
 <html lang="${lang}">
 <head>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 
 <title>${safeTitle} | SUPERNEWS!</title>
+
 <meta name="description" content="${description}">
-<meta name="robots" content="index,follow">
+<meta name="robots" content="index,follow,max-image-preview:large">
 
 <link rel="canonical" href="${escapeHtml(canonical.toString())}">
+
+<link rel="alternate" hreflang="sw" href="${escapeHtml(swUrl.toString())}">
+<link rel="alternate" hreflang="en" href="${escapeHtml(enUrl.toString())}">
+<link rel="alternate" hreflang="x-default" href="${escapeHtml(swUrl.toString())}">
 
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="SUPERNEWS!">
 <meta property="og:title" content="${safeTitle}">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${escapeHtml(canonical.toString())}">
+<meta property="og:locale" content="${lang === "en" ? "en_US" : "sw_TZ"}">
+
 ${imageUrl ? `<meta property="og:image" content="${escapeHtml(imageUrl)}">` : ""}
 
-<meta name="twitter:card" content="summary_large_image">
+${publishedDate ? `<meta property="article:published_time" content="${publishedDate}">` : ""}
+
+<meta name="twitter:card" content="${imageUrl ? "summary_large_image" : "summary"}">
 <meta name="twitter:title" content="${safeTitle}">
 <meta name="twitter:description" content="${description}">
 ${imageUrl ? `<meta name="twitter:image" content="${escapeHtml(imageUrl)}">` : ""}
@@ -200,47 +258,67 @@ ${imageUrl ? `<meta name="twitter:image" content="${escapeHtml(imageUrl)}">` : "
 
 <link rel="stylesheet" href="/style.css">
 <meta name="theme-color" content="#087443">
+
 </head>
 
 <body>
+
 <header class="topbar">
 <a class="brand" href="/">
 <span class="flag">🇹🇿</span>
 <span>SUPERNEWS<span class="bang">!</span>
-<small>Tanzania Yetu, Habari Zetu</small>
+<small>Our Tanzania, Our News</small>
 </span>
 </a>
-<a class="admin-link" href="/admin.html">Msimamizi</a>
+<a class="admin-link" href="/admin.html">${adminLabel}</a>
 </header>
 
 <main class="reader wrap">
-<a class="back" href="/">← Rudi mwanzo</a>
+
+<a class="back" href="/">${lang === "en" ? "← Back to Home" : "← Rudi mwanzo"}</a>
 
 <article id="articleContent">
-<p class="meta">${safeCategory} · ${escapeHtml(date)}</p>
+
+<p class="meta">${safeCategory} · ${escapeHtml(displayDate)}</p>
+
 <h1 class="article-title">${safeTitle}</h1>
 
 ${imageHtml}
 
-<div class="article-body">${safeBody}</div>
+<div class="article-body">
+${safeBody}
+</div>
 
-<a class="small-button" href="${escapeHtml(languageUrl.toString())}">
+<a class="small-button" href="${escapeHtml(
+  lang === "sw" ? enUrl.toString() : swUrl.toString()
+)}">
 ${languageLabel}
 </a>
+
 </article>
 </main>
 
 <footer class="footer">
-<a href="/about.html">Kuhusu</a>
-<a href="/contact.html">Mawasiliano</a>
-<p>© SUPERNEWS!</p>
+<a href="/about.html">${aboutLabel}</a>
+<a href="/contact.html">${contactLabel}</a>
+<a href="/privacy.html">Privacy Policy</a>
+<a href="/terms.html">Terms</a>
+<p>© ${new Date().getFullYear()} SUPERNEWS!</p>
 </footer>
+
 </body>
 </html>`;
 
     return makePage(html);
 
   } catch (error) {
-    return errorPage("Hitilafu imetokea wakati wa kupata makala.", 502);
+    console.error("SUPERNEWS article error:", error);
+
+    return errorPage(
+      lang === "en"
+        ? "An error occurred while loading this article."
+        : "Hitilafu imetokea wakati wa kupata makala.",
+      502
+    );
   }
 }
