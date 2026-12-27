@@ -4,19 +4,21 @@ export async function onRequest({ env }) {
 
   const headers = {
     "Content-Type": "application/xml; charset=utf-8",
-    "Cache-Control": "no-cache"
+    "Cache-Control": "public, max-age=0, s-maxage=300",
+    "X-Content-Type-Options": "nosniff"
   };
 
-  const xmlEscape = (value) =>
-    String(value)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&apos;");
+  const xmlEscape = value =>
+    String(value ?? "").replace(/[&<>"']/g, char => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&apos;"
+    })[char]);
 
-  const errorResponse = (message) =>
-    new Response(message, {
+  const errorResponse = () =>
+    new Response("Unable to generate sitemap", {
       status: 503,
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
@@ -25,32 +27,45 @@ export async function onRequest({ env }) {
     });
 
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    return errorResponse("Missing Supabase environment variables");
+    return errorResponse();
   }
 
   try {
-    const response = await fetch(
-      `${env.SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/articles?select=id,published_at&status=eq.published&order=published_at.desc`,
-      {
-        headers: {
-          apikey: env.SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`
-        }
-      }
+    const supabaseBase = env.SUPABASE_URL.replace(/\/+$/, "");
+
+    const apiUrl = new URL(
+      `${supabaseBase}/rest/v1/articles`
     );
 
+    apiUrl.searchParams.set(
+      "select",
+      "id,title_en,content_en,published_at"
+    );
+
+    apiUrl.searchParams.set("status", "eq.published");
+    apiUrl.searchParams.set("order", "published_at.desc");
+
+    const response = await fetch(apiUrl.toString(), {
+      headers: {
+        apikey: env.SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${env.SUPABASE_ANON_KEY}`,
+        Accept: "application/json"
+      }
+    });
+
     if (!response.ok) {
-      return errorResponse(
-        `Supabase API error: ${response.status}`
-      );
+      return errorResponse();
     }
 
     const articles = await response.json();
 
     if (!Array.isArray(articles)) {
-      return errorResponse("Invalid Supabase response");
+      return errorResponse();
     }
 
+    const urls = [];
+
+    // Kurasa za kawaida
     const staticPaths = [
       "",
       "/about.html",
@@ -59,28 +74,73 @@ export async function onRequest({ env }) {
       "/terms.html"
     ];
 
-    const urls = staticPaths.map((path) => {
-      return `<url><loc>${xmlEscape(base + path)}</loc></url>`;
-    });
+    for (const path of staticPaths) {
+      urls.push(
+        `<url><loc>${xmlEscape(base + path)}</loc></url>`
+      );
+    }
 
+    // Makala zilizochapishwa
     for (const article of articles) {
-      if (!article.id) continue;
+      if (article.id === null || article.id === undefined) {
+        continue;
+      }
 
-      const articleUrl =
-        `${base}/article.html?id=${encodeURIComponent(article.id)}`;
+      const swUrl = new URL("/article.html", base);
+      swUrl.searchParams.set("id", String(article.id));
+      swUrl.searchParams.set("lang", "sw");
 
-      const lastmod = article.published_at
-        ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
+      const enUrl = new URL("/article.html", base);
+      enUrl.searchParams.set("id", String(article.id));
+      enUrl.searchParams.set("lang", "en");
+
+      const hasEnglish =
+        Boolean(String(article.title_en || "").trim()) &&
+        Boolean(String(article.content_en || "").trim());
+
+      const lastmod = article.published_at &&
+        !Number.isNaN(Date.parse(article.published_at))
+          ? `<lastmod>${new Date(article.published_at).toISOString()}</lastmod>`
+          : "";
+
+      // Kiswahili
+      const swAlternates = hasEnglish
+        ? `
+          <xhtml:link rel="alternate"
+            hreflang="sw"
+            href="${xmlEscape(swUrl.toString())}"/>
+          <xhtml:link rel="alternate"
+            hreflang="en"
+            href="${xmlEscape(enUrl.toString())}"/>
+          <xhtml:link rel="alternate"
+            hreflang="x-default"
+            href="${xmlEscape(swUrl.toString())}"/>`
         : "";
 
-      urls.push(
-        `<url><loc>${xmlEscape(articleUrl)}</loc>${lastmod}</url>`
-      );
+      urls.push(`
+        <url>
+          <loc>${xmlEscape(swUrl.toString())}</loc>
+          ${lastmod}
+          ${swAlternates}
+        </url>
+      `);
+
+      // Kiingereza ikiwa tafsiri ipo
+      if (hasEnglish) {
+        urls.push(`
+          <url>
+            <loc>${xmlEscape(enUrl.toString())}</loc>
+            ${lastmod}
+            ${swAlternates}
+          </url>
+        `);
+      }
     }
 
     const xml =
       '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" ' +
+      'xmlns:xhtml="http://www.w3.org/1999/xhtml">' +
       urls.join("") +
       '</urlset>';
 
@@ -90,6 +150,7 @@ export async function onRequest({ env }) {
     });
 
   } catch (error) {
-    return errorResponse("Sitemap error: " + String(error));
+    console.error("SUPERNEWS sitemap error:", error);
+    return errorResponse();
   }
 }
